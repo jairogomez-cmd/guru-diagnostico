@@ -1,4 +1,5 @@
 const { generateReportHtml } = require('../lib/generateReportHtml');
+const { renderResumenPdf } = require('../lib/renderResumenPdf');
 
 async function getBrowser() {
   if (process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production') {
@@ -54,7 +55,7 @@ function nombreDesdeEmail(email) {
     .join(' ');
 }
 
-async function enviarCorreos(diagnostico, pdfBuffer, slug) {
+async function enviarCorreos(diagnostico, pdfBuffer, slug, resumenBuffer) {
   if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
     console.warn('SMTP no configurado (faltan variables de entorno) — se omite el envío de correos.');
     return;
@@ -73,7 +74,12 @@ async function enviarCorreos(diagnostico, pdfBuffer, slug) {
   const nombreVendedor = nombreDesdeEmail(diagnostico.emailVendedor || diagnostico.email_vendedor) || diagnostico.nombreVendedor || 'Asesor Guru';
   const emailVendedor = diagnostico.emailVendedor || diagnostico.email_vendedor;
   const emailCliente = diagnostico.emailCliente || diagnostico.email_cliente;
-  const attachments = [{ filename: `diagnostico-${slug}.pdf`, content: pdfBuffer, contentType: 'application/pdf' }];
+  // Si el resumen de 2 páginas se generó bien, va primero (es lo que se lee primero).
+  // Si falló, los correos salen igual que siempre, solo con el informe completo.
+  const attachments = [
+    ...(resumenBuffer ? [{ filename: `resumen-${slug}.pdf`, content: resumenBuffer, contentType: 'application/pdf' }] : []),
+    { filename: `diagnostico-${slug}.pdf`, content: pdfBuffer, contentType: 'application/pdf' },
+  ];
 
   const envios = [];
 
@@ -89,7 +95,7 @@ async function enviarCorreos(diagnostico, pdfBuffer, slug) {
         frente a tu competencia, y qué acciones concretas te van a ayudar a ganar más visibilidad, atraer más clientes y cerrar más ventas.
       </p>
       <p style="font-size:14px;color:#374151;line-height:1.6;margin:0 0 20px;">
-        Encontrás el informe completo adjunto en PDF. Tu asesor de Guru Soluciones va a contactarte pronto para revisarlo
+        ${resumenBuffer ? 'Adjuntamos dos archivos: un <strong>resumen de 2 páginas</strong> con lo más importante, y el <strong>informe completo</strong> en PDF.' : 'Encontrás el informe completo adjunto en PDF.'} Tu asesor de Guru Soluciones va a contactarte pronto para revisarlo
         juntos y armar un plan de acción concreto.
       </p>
       <p style="font-size:13px;color:#6B7280;margin:0;">&mdash; ${nombreVendedor}, Guru Soluciones</p>
@@ -109,6 +115,9 @@ async function enviarCorreos(diagnostico, pdfBuffer, slug) {
       <p style="font-size:14px;color:#374151;line-height:1.6;margin:0 0 14px;">
         El diagnóstico de <strong>${empresa}</strong> se generó correctamente. Adjunto tenés una copia del PDF completo.
       </p>
+      ${resumenBuffer ? `<p style="font-size:14px;color:#374151;line-height:1.6;margin:0 0 14px;">
+        También va adjunto el <strong>resumen de 2 páginas</strong> (resumen-${slug}.pdf), pensado para que se lo reenvíes al cliente desde tu propio correo.
+      </p>` : ''}
       <p style="font-size:14px;color:#374151;line-height:1.6;margin:0 0 14px;">
         ${emailCliente ? `También se envió una copia a <strong>${emailCliente}</strong>.` : 'No se cargó un email del cliente en el formulario, así que este envío quedó solo para vos.'}
       </p>
@@ -212,8 +221,15 @@ async function handler(req, res) {
       console.log('Ya se habían enviado los correos de este diagnóstico antes (audit_job_id:', jobId, ') — se omite el reenvío.');
     } else {
       console.log('Intentando enviar correos para:', diagnostico.empresa);
+      // Resumen de 2 páginas para adjuntar. Si falla, NO frena nada: se manda solo el completo.
+      let resumenBuffer = null;
       try {
-        await enviarCorreos(diagnostico, pdfBuffer, slug);
+        resumenBuffer = await renderResumenPdf(browser, diagnostico);
+      } catch (resErr) {
+        console.error('No se pudo generar el resumen de 2 páginas (se envía solo el completo):', resErr.message);
+      }
+      try {
+        await enviarCorreos(diagnostico, pdfBuffer, slug, resumenBuffer);
         console.log('Envío de correos finalizado sin excepciones.');
       } catch (emailErr) {
         // Un correo que falla nunca debe impedir que el vendedor reciba su PDF.
