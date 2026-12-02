@@ -406,6 +406,12 @@ body { font-family:var(--font) }
 .btn-pdf:hover { opacity:0.95; transform:translateY(-1px) }
 .btn-pdf:active { transform:translateY(0) }
 .btn-pdf:disabled { opacity:0.5; cursor:not-allowed; animation:none }
+.btn-res { flex:2; background:#fff; color:var(--pu700); border:2px solid var(--pu500);
+  border-radius:8px; padding:9px; font-size:13px; font-weight:600; cursor:pointer;
+  font-family:var(--font); display:flex; align-items:center; justify-content:center; gap:6px;
+  transition:transform 0.15s ease }
+.btn-res:hover { background:var(--pu50); transform:translateY(-1px) }
+.btn-res:disabled { opacity:0.5; cursor:not-allowed; transform:none }
 @keyframes pdfPulse {
   0%,100% { box-shadow:0 4px 12px rgba(109,40,217,0.25) }
   50% { box-shadow:0 4px 20px rgba(109,40,217,0.5) }
@@ -663,7 +669,8 @@ body { font-family:var(--font) }
       <!-- ACCIONES -->
       <div class="actions">
         <button class="btn-sec" onclick="nuevoDiag()"><i class="ti ti-refresh" aria-hidden="true"></i> Nuevo análisis</button>
-        <button class="btn-pdf" id="btnPdf" onclick="generarPDF()" disabled><i class="ti ti-file-download" aria-hidden="true"></i> Volver a descargar PDF (debió llegar a tu correo)</button>
+        <button class="btn-res" id="btnRes" onclick="generarResumen()" disabled title="Resumen de 2 páginas para reenviar al cliente"><i class="ti ti-file-text" aria-hidden="true"></i> PDF resumido para el cliente</button>
+        <button class="btn-pdf" id="btnPdf" onclick="generarPDF()" disabled title="También debió llegar a tu correo"><i class="ti ti-file-download" aria-hidden="true"></i> Volver a descargar PDF completo</button>
       </div>
 
     </div><!-- /results -->
@@ -826,6 +833,7 @@ function runDiagnostico() {
   const btn = document.getElementById('btnRun');
   btn.disabled = true;
   document.getElementById('btnPdf').disabled = true;
+  document.getElementById('btnRes').disabled = true;
   document.getElementById('btnLbl').innerHTML = '<span class="spin-icon">⟳</span> Analizando…';
   setState('stLoading');
   iniciarPasos(empresa);
@@ -861,6 +869,7 @@ function runDiagnostico() {
     }, 400);
     ultimoDato = data;
     document.getElementById('btnPdf').disabled = !data.empresa;
+    document.getElementById('btnRes').disabled = !data.empresa;
     if (!data.empresa) console.warn('La respuesta de n8n no trae "empresa":', data);
     avisarDiagnosticoListo(data.empresa || empresa);
   })
@@ -1138,6 +1147,7 @@ function mostrarResultados(rawData) {
 function nuevoDiag() {
   ultimoDato=null; ultimoData={};
   document.getElementById('btnPdf').disabled = true;
+  document.getElementById('btnRes').disabled = true;
   if(chartBar){chartBar.destroy();chartBar=null;}
   if(chartDonut){chartDonut.destroy();chartDonut=null;}
   setState('stEmpty');
@@ -1207,7 +1217,46 @@ async function generarPDF() {
     showToast('Error generando el PDF: ' + err.message);
   } finally {
     btn.disabled = false;
-    btn.innerHTML = '<i class="ti ti-file-download" aria-hidden="true"></i> Volver a descargar PDF (debió llegar a tu correo)';
+    btn.innerHTML = '<i class="ti ti-file-download" aria-hidden="true"></i> Volver a descargar PDF completo';
+  }
+}
+
+// ══ PDF RESUMIDO (2 páginas) para reenviar al cliente — no manda correos ══
+async function generarResumen() {
+  if (!ultimoDato) { showToast('Primero ejecuta un diagnóstico'); return; }
+  const btn = document.getElementById('btnRes');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spin-icon">⟳</span> Generando resumen…';
+  try {
+    let data = ultimoDato;
+    if (Array.isArray(data)) data = data[0] || {};
+    if (data.data && !data.scores && !data.gbp) data = data.data;
+
+    const res = await fetch('/api/generate-resumen', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(errBody.error || `Error del servidor (${res.status})`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `resumen-${(data.empresa || 'empresa').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast('Resumen descargado. Adjúntalo en tu correo al cliente.');
+  } catch (err) {
+    console.error(err);
+    showToast('Error generando el resumen: ' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="ti ti-file-text" aria-hidden="true"></i> PDF resumido para el cliente';
   }
 }
 
